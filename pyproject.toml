@@ -1,9 +1,9 @@
 [project]
 name = "ambient-expense-agent"
 version = "0.1.0"
-description = ""
+description = "ADK 2.0 graph-based Ambient Expense Agent with HITL approval and guardrails."
 authors = [
-    {name = "Your Name", email = "your@email.com"},
+    {name = "Example Author", email = "alice@example.com"},
 ]
 
 

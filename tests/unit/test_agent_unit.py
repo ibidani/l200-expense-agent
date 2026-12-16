@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -554,3 +555,20 @@ async def test_prompt_injection_guardrail_short_circuits_review_agent(
     assert "prompt_injection_blocked" in stdout
     assert "mallory@example.com" not in stdout
     assert "m***@example.com" in stdout
+
+
+def test_public_repo_gitignore_hygiene() -> None:
+    """Ensure local secrets and deployment metadata remain excluded by .gitignore."""
+    repo_root = Path(__file__).resolve().parents[2]
+    gitignore_lines = {
+        line.strip()
+        for line in (repo_root / ".gitignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    for required_entry in (
+        ".env",
+        "deployment_metadata.json",
+        "deployment_metadata.json.lock",
+        "artifacts/",
+    ):
+        assert required_entry in gitignore_lines
