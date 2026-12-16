@@ -74,6 +74,20 @@ You can also use features from the [ADK](https://adk.dev/) CLI with `uv run adk`
 
 Edit your agent logic in `app/agent.py` and test with `agents-cli playground` - it auto-reloads on save.
 
+### Using OpenCode.ai Locally
+
+To run the agent locally with an [OpenCode.ai](https://opencode.ai/) API key (`oc_sk_...`) instead of Vertex AI or Google AI Studio, copy `.env.example` to `.env` and set:
+
+```dotenv
+OPENCODE_API_KEY=oc_sk_your-api-key-here
+# Defaults to OpenCode Go's Google GenAI endpoint (gemini-4-argon):
+# OPENCODE_BASE_URL=https://opencode.ai/inference/go/google
+# FAST_MODEL=gemini-4-argon
+# REVIEW_MODEL=gemini-4-argon
+```
+
+For a prepaid OpenCode API balance, point `OPENCODE_BASE_URL` at `https://opencode.ai/inference/google` and set `FAST_MODEL` / `REVIEW_MODEL` to any supported Gemini model. When `OPENCODE_API_KEY` is set, the agent automatically sends a custom `User-Agent` and a per-session `x-opencode-session` header.
+
 ## Deployment
 
 ```bash

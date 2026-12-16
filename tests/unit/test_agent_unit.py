@@ -430,3 +430,70 @@ async def test_pubsub_trigger_subscription_normalization() -> None:
         sessions_resp = await client.get("/apps/app/users/expense-sub/sessions")
         assert sessions_resp.status_code == 200
         assert len(sessions_resp.json()) >= 1
+
+
+def test_opencode_client_kwargs_and_base_url_normalization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpenCode client kwargs activate only when OPENCODE_API_KEY is non-empty and normalize /v1beta."""
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENCODE_USER_AGENT", raising=False)
+    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("FAST_MODEL", raising=False)
+
+    assert agent_module._build_client_kwargs() == {}
+    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
+        "gemini-2.5-flash"
+    )
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "   ")
+    assert agent_module._build_client_kwargs() == {}
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc_sk_test_key")
+    monkeypatch.setenv(
+        "OPENCODE_BASE_URL", "https://opencode.ai/inference/go/google/v1beta/"
+    )
+    kwargs = agent_module._build_client_kwargs(session_id="sess-123")
+    assert kwargs["enterprise"] is False
+    assert kwargs["api_key"] == "oc_sk_test_key"
+    assert kwargs["http_options"].base_url == "https://opencode.ai/inference/go/google"
+    assert kwargs["http_options"].headers == {
+        "User-Agent": "ambient-expense-agent/0.1.0",
+        "x-opencode-session": "sess-123",
+    }
+
+    monkeypatch.delenv("FAST_MODEL", raising=False)
+    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
+        "gemini-4-argon"
+    )
+    monkeypatch.setenv("FAST_MODEL", "gemini-3.5-flash-lite")
+    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
+        "gemini-3.5-flash-lite"
+    )
+
+
+def test_inject_opencode_headers_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """before_model_callback injects per-session OpenCode headers only when OPENCODE_API_KEY is set."""
+    ctx = SimpleNamespace(session=SimpleNamespace(id="adk-session-42"))
+
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    req_disabled = SimpleNamespace(config=None)
+    assert agent_module._inject_opencode_headers(ctx, req_disabled) is None  # type: ignore[arg-type]
+    assert req_disabled.config is None
+
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc_sk_test_key")
+    monkeypatch.setenv("OPENCODE_USER_AGENT", "custom-agent/2.0")
+    req_enabled = SimpleNamespace(
+        config=types.GenerateContentConfig(
+            http_options=types.HttpOptions(headers={"X-Custom": "keep-me"})
+        )
+    )
+    assert agent_module._inject_opencode_headers(ctx, req_enabled) is None  # type: ignore[arg-type]
+    assert req_enabled.config.http_options.headers == {
+        "X-Custom": "keep-me",
+        "User-Agent": "custom-agent/2.0",
+        "x-opencode-session": "adk-session-42",
+    }
