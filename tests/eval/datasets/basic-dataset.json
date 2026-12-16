@@ -1,0 +1,46 @@
+{
+  "eval_cases": [
+    {
+      "eval_case_id": "low_value_meal_auto_approve",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "{\"amount\": 45.00, \"submitter\": \"bob@example.com\", \"category\": \"meals\", \"description\": \"Team lunch\", \"date\": \"2026-12-15\"}"
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Expense auto-approved: $45.00 from bob@example.com (meals)."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "eval_case_id": "natural_language_supplies_auto_approve",
+      "prompt": {
+        "role": "user",
+        "parts": [
+          {
+            "text": "Submit $32.50 supplies expense from carol@example.com for printer paper on 2026-12-15"
+          }
+        ]
+      },
+      "reference": {
+        "response": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "Expense auto-approved: $32.50 from carol@example.com (supplies)."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
