@@ -28,82 +28,26 @@ import base64
 import datetime
 import json
 import math
-import os
-from collections.abc import AsyncGenerator, Iterator
-from contextvars import ContextVar
-from types import SimpleNamespace
+from collections.abc import Iterator
 from typing import Any
 
-from dotenv import load_dotenv
-from google import genai
 from google.adk import Agent, Context, Event, Workflow
 from google.adk.apps import App, ResumabilityConfig
 from google.adk.events import RequestInput
-from google.adk.models import Gemini
-from google.adk.models.base_llm import BaseLlm
-from google.adk.models.llm_request import LlmRequest
-from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
+from app.app_utils.providers import (
+    build_fast_client,
+    build_review_model,
+    inject_provider_headers,
+    resolve_fast_model,
+    resolve_review_model,
+)
 from app.tools import emit_expense_alert
 
-load_dotenv()
-
-_OPENCODE_DEFAULT_OPENAI_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
-_OPENCODE_DEFAULT_GOOGLE_BASE_URL = "https://opencode.ai/inference/go/google"
-_OPENCODE_DEFAULT_USER_AGENT = "ambient-expense-agent/0.1.0"
-_OPENCODE_DEFAULT_SESSION = "ambient-expense-agent-default"
-_OPENCODE_DEFAULT_MODEL = "deepseek-v4.1-flash"
-
-_opencode_request_headers: ContextVar[dict[str, str] | None] = ContextVar(
-    "_opencode_request_headers", default=None
-)
-
-
-def _get_opencode_api_key() -> str | None:
-    """Return the stripped OPENCODE_API_KEY if configured, else None."""
-    key = (os.getenv("OPENCODE_API_KEY") or "").strip()
-    return key or None
-
-
-def _is_gemini_model(model_name: str) -> bool:
-    """Return True if model_name targets a native Gemini model."""
-    return model_name.strip().lower().startswith("gemini-")
-
-
-def _normalize_opencode_base_url(
-    raw_url: str | None = None, *, google_genai: bool = False
-) -> str:
-    """Normalize OPENCODE_BASE_URL for OpenAI-compatible or Google GenAI endpoints."""
-    default_url = (
-        _OPENCODE_DEFAULT_GOOGLE_BASE_URL
-        if google_genai
-        else _OPENCODE_DEFAULT_OPENAI_BASE_URL
-    )
-    url = (
-        raw_url
-        if raw_url is not None
-        else os.getenv("OPENCODE_BASE_URL", default_url)
-    )
-    cleaned = url.strip().rstrip("/")
-    if google_genai and cleaned.endswith("/v1beta"):
-        cleaned = cleaned[: -len("/v1beta")]
-    return cleaned or default_url
-
-
-def _resolve_model(env_var: str, default_model: str) -> str:
-    """Resolve model name from env, using OpenCode's default only when OPENCODE_API_KEY is set."""
-    explicit = (os.getenv(env_var) or "").strip()
-    if explicit:
-        return explicit
-    if _get_opencode_api_key():
-        return _OPENCODE_DEFAULT_MODEL
-    return default_model
-
-
-FAST_MODEL = _resolve_model("FAST_MODEL", "gemini-2.5-flash")
-REVIEW_MODEL = _resolve_model("REVIEW_MODEL", "gemini-4-hydrogen")
+FAST_MODEL = resolve_fast_model()
+REVIEW_MODEL = resolve_review_model()
 REVIEW_THRESHOLD = 100.0
 
 _AFFIRMATIVE_DECISIONS = frozenset({"approve", "approved", "yes", "y", "true"})
@@ -119,177 +63,9 @@ class ExpenseData(BaseModel):
     date: str = Field(description="Date of the expense (YYYY-MM-DD)")
 
 
-def _opencode_headers(session_id: str | None = None) -> dict[str, str]:
-    """Build required OpenCode Go headers (custom User-Agent + stable session ID)."""
-    user_agent = (
-        os.getenv("OPENCODE_USER_AGENT") or _OPENCODE_DEFAULT_USER_AGENT
-    ).strip() or _OPENCODE_DEFAULT_USER_AGENT
-    resolved_session = (
-        (session_id or "").strip()
-        or (os.getenv("OPENCODE_SESSION_ID") or "").strip()
-        or _OPENCODE_DEFAULT_SESSION
-    )
-    return {
-        "User-Agent": user_agent,
-        "x-opencode-session": resolved_session,
-    }
-
-
-def _build_client_kwargs(session_id: str | None = None) -> dict[str, Any]:
-    """Build google.genai.Client kwargs for OpenCode.ai Gemini endpoints."""
-    api_key = _get_opencode_api_key()
-    if not api_key:
-        return {}
-    return {
-        "enterprise": False,
-        "api_key": api_key,
-        "http_options": types.HttpOptions(
-            base_url=_normalize_opencode_base_url(google_genai=True),
-            headers=_opencode_headers(session_id),
-        ),
-    }
-
-
-def _inject_opencode_headers(
-    callback_context: Context, llm_request: LlmRequest
-) -> LlmResponse | None:
-    """Attach per-session OpenCode Go headers on ADK model requests."""
-    if not _get_opencode_api_key():
-        return None
-    if llm_request.config is None:
-        llm_request.config = types.GenerateContentConfig()
-    if llm_request.config.http_options is None:
-        llm_request.config.http_options = types.HttpOptions()
-    headers = dict(llm_request.config.http_options.headers or {})
-    session = getattr(callback_context, "session", None)
-    session_id = getattr(session, "id", None)
-    headers.update(_opencode_headers(session_id))
-    llm_request.config.http_options.headers = headers
-    return None
-
-
-class _OpenCodeOpenAIModels:
-    """Minimal google-genai Models shim backed by OpenAI Chat Completions for OpenCode.ai."""
-
-    def __init__(self, *, api_key: str, base_url: str, headers: dict[str, str]) -> None:
-        self._api_key = api_key
-        self._base_url = base_url
-        self._headers = headers
-
-    def generate_content(
-        self,
-        *,
-        model: str,
-        contents: str,
-        config: types.GenerateContentConfig | None = None,
-    ) -> Any:
-        from openai import OpenAI
-
-        client = OpenAI(
-            api_key=self._api_key,
-            base_url=self._base_url,
-            default_headers=self._headers,
-        )
-        temperature = config.temperature if config is not None else None
-        schema = config.response_schema if config is not None else None
-        messages: list[dict[str, str]] = [{"role": "user", "content": contents}]
-        kwargs: dict[str, Any] = {"model": model, "messages": messages}
-        if temperature is not None:
-            kwargs["temperature"] = temperature
-
-        if isinstance(schema, type) and issubclass(schema, BaseModel):
-            response = client.chat.completions.parse(
-                **kwargs, response_format=schema
-            )
-            message = response.choices[0].message
-            return SimpleNamespace(parsed=message.parsed, text=message.content)
-
-        response = client.chat.completions.create(**kwargs)
-        message = response.choices[0].message
-        return SimpleNamespace(parsed=None, text=message.content)
-
-
-class _OpenCodeOpenAIClient:
-    """Minimal google.genai.Client-compatible wrapper for OpenCode OpenAI endpoints."""
-
-    def __init__(self, *, api_key: str, base_url: str, headers: dict[str, str]) -> None:
-        self.models = _OpenCodeOpenAIModels(
-            api_key=api_key, base_url=base_url, headers=headers
-        )
-
-
-def _create_opencode_litellm_model(model_name: str, api_key: str) -> BaseLlm:
-    """Build an async-safe ADK LiteLlm model that forwards per-session OpenCode headers."""
-    from google.adk.models.lite_llm import LiteLlm, LiteLLMClient
-
-    class _SessionHeaderLiteLLMClient(LiteLLMClient):
-        async def acompletion(
-            self, model: Any, messages: Any, tools: Any, **kwargs: Any
-        ) -> Any:
-            req_headers = _opencode_request_headers.get()
-            if req_headers:
-                kwargs["extra_headers"] = {
-                    **(kwargs.get("extra_headers") or {}),
-                    **req_headers,
-                }
-            return await super().acompletion(model, messages, tools, **kwargs)
-
-    class _OpenCodeLiteLlm(LiteLlm):
-        async def generate_content_async(
-            self, llm_request: LlmRequest, stream: bool = False
-        ) -> AsyncGenerator[LlmResponse, None]:
-            http_headers = (
-                llm_request.config.http_options.headers
-                if llm_request.config and llm_request.config.http_options
-                else None
-            )
-            token = (
-                _opencode_request_headers.set(dict(http_headers))
-                if http_headers
-                else None
-            )
-            try:
-                async for resp in super().generate_content_async(
-                    llm_request, stream=stream
-                ):
-                    yield resp
-            finally:
-                if token is not None:
-                    _opencode_request_headers.reset(token)
-
-    litellm_model = model_name if "/" in model_name else f"openai/{model_name}"
-    return _OpenCodeLiteLlm(
-        model=litellm_model,
-        api_base=_normalize_opencode_base_url(google_genai=False),
-        api_key=api_key,
-        extra_headers=_opencode_headers(),
-        llm_client=_SessionHeaderLiteLLMClient(),
-    )
-
-
-def _build_review_model(model_name: str | None = None) -> BaseLlm:
-    """Create the ADK model for review_agent (original Gemini by default, LiteLlm for OpenCode)."""
-    resolved_model = model_name or REVIEW_MODEL
-    api_key = _get_opencode_api_key()
-    if api_key and not _is_gemini_model(resolved_model):
-        return _create_opencode_litellm_model(resolved_model, api_key)
-    return Gemini(
-        model=resolved_model,
-        retry_options=types.HttpRetryOptions(attempts=3),
-        client_kwargs=_build_client_kwargs() or None,
-    )
-
-
 def _get_genai_client() -> Any:
     """Create a model client lazily so module import requires no credentials."""
-    api_key = _get_opencode_api_key()
-    if api_key and not _is_gemini_model(FAST_MODEL):
-        return _OpenCodeOpenAIClient(
-            api_key=api_key,
-            base_url=_normalize_opencode_base_url(google_genai=False),
-            headers=_opencode_headers(),
-        )
-    return genai.Client(**_build_client_kwargs())
+    return build_fast_client(FAST_MODEL)
 
 
 def _fail_closed_expense(
@@ -524,9 +300,9 @@ def auto_approve(node_input: dict[str, Any]) -> Event:
 
 review_agent = Agent(
     name="review_agent",
-    model=_build_review_model(),
+    model=build_review_model(REVIEW_MODEL),
     mode="single_turn",
-    before_model_callback=_inject_opencode_headers,
+    before_model_callback=inject_provider_headers,
     description="Reviews expenses of $100 or more (or flagged/invalid expenses) for policy and risk factors.",
     instruction="""You are an expense review agent. You receive expense reports
 of $100 or more, or flagged submissions with a `parse_warning` or non-positive

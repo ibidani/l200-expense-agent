@@ -74,19 +74,30 @@ You can also use features from the [ADK](https://adk.dev/) CLI with `uv run adk`
 
 Edit your agent logic in `app/agent.py` and test with `agents-cli playground` - it auto-reloads on save.
 
-### Using OpenCode.ai Locally
+### Model Providers
 
-To run the agent locally with an [OpenCode.ai](https://opencode.ai/) API key (`oc_sk_...`) instead of Vertex AI or Google AI Studio, copy `.env.example` to `.env` and set:
+By default, the agent uses Google Vertex AI / Gemini (`gemini-2.5-flash` for natural-language extraction and `gemini-4-hydrogen` for expense review). You can also run locally with other providers by copying `.env.example` to `.env` (commenting out the `GOOGLE_GENAI_USE_ENTERPRISE` block, or setting `LLM_PROVIDER` explicitly):
+
+| Provider (`LLM_PROVIDER`) | Auto-detected env var | Default `FAST_MODEL` / `REVIEW_MODEL` |
+| --- | --- | --- |
+| `google` *(default)* | `GOOGLE_GENAI_USE_ENTERPRISE`, `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `gemini-2.5-flash` / `gemini-4-hydrogen` |
+| `opencode` | `OPENCODE_API_KEY` | `deepseek-v4.1-flash` / `deepseek-v4.1-flash` |
+| `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` / `gpt-4o` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-4-5` / `claude-sonnet-4-6` |
+| `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-4o-mini` / `anthropic/claude-sonnet-4-6` |
+| `ollama` | `OLLAMA_API_BASE` / `OLLAMA_HOST` | `llama3.2` / `llama3.2` |
+| `openai-compatible` / `litellm` | `LLM_BASE_URL` | Set `LLM_MODEL` (or `FAST_MODEL` / `REVIEW_MODEL`) |
+
+**OpenCode.ai example:**
 
 ```dotenv
 OPENCODE_API_KEY=oc_sk_your-api-key-here
-# Defaults to deepseek-v4.1-flash via OpenCode Go's OpenAI-compatible endpoint:
-# OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1
-# FAST_MODEL=deepseek-v4.1-flash
-# REVIEW_MODEL=deepseek-v4.1-flash
+# Defaults to deepseek-v4.1-flash via OpenCode Go (https://opencode.ai/inference/go/openai/v1).
+# For a prepaid OpenCode API balance, set OPENCODE_BASE_URL=https://opencode.ai/inference/openai/v1
+# (or https://opencode.ai/inference/google when overriding to a gemini-* model).
 ```
 
-For a prepaid OpenCode API balance, point `OPENCODE_BASE_URL` at `https://opencode.ai/inference/openai/v1` (or `https://opencode.ai/inference/google` if overriding `FAST_MODEL`/`REVIEW_MODEL` to a `gemini-*` model). When `OPENCODE_API_KEY` is unset, the original Gemini defaults (`gemini-2.5-flash` / `gemini-4-hydrogen`) are preserved. When `OPENCODE_API_KEY` is set, the agent automatically sends a custom `User-Agent` and a per-session `x-opencode-session` header.
+When using OpenCode.ai, the agent automatically sends a custom `User-Agent` and a per-session `x-opencode-session` header. Override models for any provider with `LLM_MODEL` (shared) or `FAST_MODEL` / `REVIEW_MODEL` individually.
 
 ## Deployment
 
