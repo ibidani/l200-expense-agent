@@ -16,8 +16,9 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
+
+from app.guardrails import log_structured
 
 
 def emit_expense_alert(
@@ -51,18 +52,15 @@ def emit_expense_alert(
             "message": "Submitter is empty. Provide the submitter email or identifier.",
         }
 
-    log_entry = {
-        "severity": "WARNING",
-        "message": (
-            f"Expense review alert: ${amount:.2f} from {submitter} — {risk_summary}"
-        ),
-        "alert_type": "expense_review",
-        "submitter": submitter,
-        "amount": amount,
-        "category": category,
-        "risk_summary": risk_summary,
-    }
-    print(json.dumps(log_entry), flush=True)
+    log_structured(
+        "WARNING",
+        f"Expense review alert: ${amount:.2f} from {submitter} — {risk_summary}",
+        alert_type="expense_review",
+        submitter=submitter,
+        amount=amount,
+        category=category,
+        risk_summary=risk_summary,
+    )
     return {
         "status": "alert_emitted",
         "submitter": submitter,

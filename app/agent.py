@@ -41,6 +41,7 @@ from google.adk.models import Gemini
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
+from app.guardrails import log_structured, screen_prompt_injection
 from app.tools import emit_expense_alert
 
 FAST_MODEL = os.getenv("FAST_MODEL", "gemini-2.5-flash")
@@ -284,15 +285,14 @@ def auto_approve(node_input: dict[str, Any]) -> Event:
     summary = (
         f"Expense auto-approved: ${amount:.2f} from {submitter} ({category})."
     )
-    log_entry = {
-        "severity": "INFO",
-        "message": f"Expense auto-approved: ${amount:.2f} from {submitter}",
-        "decision": "approved",
-        "amount": amount,
-        "submitter": submitter,
-        "category": category,
-    }
-    print(json.dumps(log_entry), flush=True)
+    log_structured(
+        "INFO",
+        f"Expense auto-approved: ${amount:.2f} from {submitter}",
+        decision="approved",
+        amount=amount,
+        submitter=submitter,
+        category=category,
+    )
     return Event(
         message=summary,
         output={"status": "approved", **node_input},
@@ -328,6 +328,7 @@ Your review MUST include:
 - **Recommendation**: approve, request-more-info, or escalate""",
     input_schema=ExpenseData,
     tools=[emit_expense_alert],
+    before_model_callback=screen_prompt_injection,
 )
 
 
@@ -402,12 +403,13 @@ def process_decision(node_input: Any, ctx: Context) -> Event:
     expense = ctx.state.get("expense_data", {})
     status = "approved" if approved else "rejected"
 
-    log_entry = {
-        "severity": "INFO" if approved else "WARNING",
-        "message": f"Expense {status} by manager",
-        "decision": status,
-    }
-    print(json.dumps(log_entry), flush=True)
+    log_structured(
+        "INFO" if approved else "WARNING",
+        f"Expense {status} by manager",
+        decision=status,
+        submitter=str(expense.get("submitter", "unknown")),
+        amount=float(expense.get("amount", 0.0)),
+    )
 
     submitter = expense.get("submitter", "unknown")
     amount = float(expense.get("amount", 0.0))
