@@ -80,13 +80,13 @@ To run the agent locally with an [OpenCode.ai](https://opencode.ai/) API key (`o
 
 ```dotenv
 OPENCODE_API_KEY=oc_sk_your-api-key-here
-# Defaults to OpenCode Go's Google GenAI endpoint (gemini-4-argon):
-# OPENCODE_BASE_URL=https://opencode.ai/inference/go/google
-# FAST_MODEL=gemini-4-argon
-# REVIEW_MODEL=gemini-4-argon
+# Defaults to deepseek-v4.1-flash via OpenCode Go's OpenAI-compatible endpoint:
+# OPENCODE_BASE_URL=https://opencode.ai/inference/go/openai/v1
+# FAST_MODEL=deepseek-v4.1-flash
+# REVIEW_MODEL=deepseek-v4.1-flash
 ```
 
-For a prepaid OpenCode API balance, point `OPENCODE_BASE_URL` at `https://opencode.ai/inference/google` and set `FAST_MODEL` / `REVIEW_MODEL` to any supported Gemini model. When `OPENCODE_API_KEY` is set, the agent automatically sends a custom `User-Agent` and a per-session `x-opencode-session` header.
+For a prepaid OpenCode API balance, point `OPENCODE_BASE_URL` at `https://opencode.ai/inference/openai/v1` (or `https://opencode.ai/inference/google` if overriding `FAST_MODEL`/`REVIEW_MODEL` to a `gemini-*` model). When `OPENCODE_API_KEY` is unset, the original Gemini defaults (`gemini-2.5-flash` / `gemini-4-hydrogen`) are preserved. When `OPENCODE_API_KEY` is set, the agent automatically sends a custom `User-Agent` and a per-session `x-opencode-session` header.
 
 ## Deployment
 

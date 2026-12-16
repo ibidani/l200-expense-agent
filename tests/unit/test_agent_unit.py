@@ -432,25 +432,62 @@ async def test_pubsub_trigger_subscription_normalization() -> None:
         assert len(sessions_resp.json()) >= 1
 
 
-def test_opencode_client_kwargs_and_base_url_normalization(
+def test_opencode_defaults_and_original_provider_preserved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """OpenCode client kwargs activate only when OPENCODE_API_KEY is non-empty and normalize /v1beta."""
+    """Original Gemini defaults are preserved without OPENCODE_API_KEY; OpenCode defaults to deepseek-v4.1-flash."""
+    from google.adk.models import Gemini
+    from google.adk.models.lite_llm import LiteLlm
+
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.delenv("OPENCODE_BASE_URL", raising=False)
     monkeypatch.delenv("OPENCODE_USER_AGENT", raising=False)
     monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
     monkeypatch.delenv("FAST_MODEL", raising=False)
+    monkeypatch.delenv("REVIEW_MODEL", raising=False)
 
     assert agent_module._build_client_kwargs() == {}
     assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
         "gemini-2.5-flash"
     )
+    assert agent_module._resolve_model("REVIEW_MODEL", "gemini-4-hydrogen") == (
+        "gemini-4-hydrogen"
+    )
+    orig_model = agent_module._build_review_model("gemini-4-hydrogen")
+    assert isinstance(orig_model, Gemini)
+    assert orig_model.model == "gemini-4-hydrogen"
+    assert orig_model.client_kwargs is None
 
     monkeypatch.setenv("OPENCODE_API_KEY", "   ")
     assert agent_module._build_client_kwargs() == {}
 
     monkeypatch.setenv("OPENCODE_API_KEY", "oc_sk_test_key")
+    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
+        "deepseek-v4.1-flash"
+    )
+    assert agent_module._resolve_model("REVIEW_MODEL", "gemini-4-hydrogen") == (
+        "deepseek-v4.1-flash"
+    )
+
+    opencode_model = agent_module._build_review_model("deepseek-v4.1-flash")
+    assert isinstance(opencode_model, LiteLlm)
+    assert opencode_model.model == "openai/deepseek-v4.1-flash"
+    assert (
+        opencode_model._additional_args["api_base"]
+        == "https://opencode.ai/inference/go/openai/v1"
+    )
+    assert opencode_model._additional_args["api_key"] == "oc_sk_test_key"
+    assert opencode_model._additional_args["extra_headers"] == {
+        "User-Agent": "ambient-expense-agent/0.1.0",
+        "x-opencode-session": "ambient-expense-agent-default",
+    }
+
+    monkeypatch.setattr(agent_module, "FAST_MODEL", "deepseek-v4.1-flash")
+    assert isinstance(
+        agent_module._get_genai_client(), agent_module._OpenCodeOpenAIClient
+    )
+
+    # Explicit Gemini override on OpenCode uses the normalized Google GenAI endpoint.
     monkeypatch.setenv(
         "OPENCODE_BASE_URL", "https://opencode.ai/inference/go/google/v1beta/"
     )
@@ -462,15 +499,12 @@ def test_opencode_client_kwargs_and_base_url_normalization(
         "User-Agent": "ambient-expense-agent/0.1.0",
         "x-opencode-session": "sess-123",
     }
+    gemini_override = agent_module._build_review_model("gemini-4-argon")
+    assert isinstance(gemini_override, Gemini)
+    assert gemini_override.model == "gemini-4-argon"
 
-    monkeypatch.delenv("FAST_MODEL", raising=False)
-    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
-        "gemini-4-argon"
-    )
-    monkeypatch.setenv("FAST_MODEL", "gemini-3.5-flash-lite")
-    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == (
-        "gemini-3.5-flash-lite"
-    )
+    monkeypatch.setenv("FAST_MODEL", "glm-5.3")
+    assert agent_module._resolve_model("FAST_MODEL", "gemini-2.5-flash") == "glm-5.3"
 
 
 def test_inject_opencode_headers_callback(
