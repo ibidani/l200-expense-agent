@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import functools
 import json
 import math
 import os
@@ -57,10 +58,12 @@ class ExpenseData(BaseModel):
     category: str = Field(description="Expense category, e.g. travel, meals")
     description: str = Field(description="What the expense is for")
     date: str = Field(description="Date of the expense (YYYY-MM-DD)")
+    parse_warning: str | None = None
 
 
+@functools.cache
 def _get_genai_client() -> genai.Client:
-    """Create a GenAI client lazily so module import requires no credentials."""
+    """Create and cache a GenAI client lazily so module import needs no credentials."""
     return genai.Client()
 
 
@@ -89,9 +92,11 @@ def _finalize_validated_expense(
     expense: ExpenseData, *, existing_warning: str | None = None
 ) -> dict[str, Any]:
     """Dump validated ExpenseData and attach parse_warning if amount <= 0."""
-    data = expense.model_dump()
+    data = expense.model_dump(exclude_none=True)
     if existing_warning:
         data["parse_warning"] = existing_warning
+    else:
+        data.pop("parse_warning", None)
     amount = float(data.get("amount", 0.0))
     if not math.isfinite(amount):
         data["amount"] = 0.0
